@@ -42,11 +42,13 @@ object Report {
     }
 
     private const val MAX_EXITS = 5
+    /** Android sets no bound on a description; five of these leave most of [MAX_LOG] to logcat. */
+    private const val MAX_EXIT_DESCRIPTION = 120
     private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
     /** A force stop shows as "user requested", and it also turns the accessibility service off. */
     private fun exitLine(timestamp: Long, reason: Int, description: String?) =
-        "exit ${STAMP.format(Instant.ofEpochMilli(timestamp))}: ${reasonName(reason)}${description?.let { " ($it)" } ?: ""}\n"
+        "exit ${STAMP.format(Instant.ofEpochMilli(timestamp))}: ${reasonName(reason)}${description?.let { " (${it.take(MAX_EXIT_DESCRIPTION)})" } ?: ""}\n"
 
     private fun reasonName(reason: Int) = when (reason) {
         ApplicationExitInfo.REASON_EXIT_SELF -> "exited"

@@ -128,6 +128,7 @@ class InsertionService : AccessibilityService() {
             visibility.wake()
             // Starts hidden when it should, rather than showing until the delayed hide.
             main.removeCallbacks(goAway)
+            main.removeCallbacks(keyboardWent)
             away = !shouldShow()
             // This service's own WindowManager: the accessibility overlay type is only granted
             // to its token.
