@@ -2,6 +2,7 @@ package dev.silver.burble.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -86,7 +87,11 @@ fun BurbleApp() {
                     val languages = if (settings.languagesFromKeyboard) KeyboardLanguages.read(context) else settings.languages
                     // Reading logcat spawns a process: keep it off the main thread.
                     Thread {
-                        val draft = Report.collect(version, languages)
+                        val exits = runCatching {
+                            context.getSystemService(ActivityManager::class.java)
+                                .getHistoricalProcessExitReasons(context.packageName, 0, 0)
+                        }.getOrDefault(emptyList())
+                        val draft = Report.collect(version, languages, exits)
                         context.mainExecutor.execute { report = draft }
                     }.start()
                 },

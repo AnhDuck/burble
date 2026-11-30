@@ -1,11 +1,15 @@
 package dev.silver.burble
 
+import android.app.ApplicationExitInfo
 import android.net.Uri
 import android.os.Build
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
- * A bug report for a phone we never tested on: versions, the device, and Burble's recent log
- * lines. The user reads it on [dev.silver.burble.ui.ReportScreen] before it goes anywhere; app
+ * A bug report for a phone we never tested on: versions, the device, why Android last ended
+ * Burble's process, and Burble's recent log lines. The user reads it on [dev.silver.burble.ui.ReportScreen] before it goes anywhere; app
  * names in the log stay out unless they keep them.
  */
 object Report {
@@ -23,16 +27,41 @@ object Report {
         }
     }
 
-    /** Reads logcat, which spawns a process: call it off the main thread. */
-    fun collect(version: String, languages: List<String>) = Draft(
-        phone = buildString {
+    /**
+     * Reads logcat, which spawns a process: call it off the main thread. [exits]: why Android
+     * ended Burble's process, newest first.
+     */
+    fun collect(version: String, languages: List<String>, exits: List<ApplicationExitInfo>): Draft {
+        val stops = exits.take(MAX_EXITS).joinToString("") { exitLine(it.timestamp, it.reason, it.description) }
+        return Draft(phone = buildString {
             append("- Burble ").append(version).append('\n')
             append("- ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
             append("- Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
             append("- Languages: ").append(languages.joinToString(", ")).append('\n')
-        },
-        log = recentLog(),
-    )
+        }, log = stops + recentLog(MAX_LOG - stops.length))
+    }
+
+    private const val MAX_EXITS = 5
+    private val STAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+
+    /** A force stop shows as "user requested", and it also turns the accessibility service off. */
+    private fun exitLine(timestamp: Long, reason: Int, description: String?) =
+        "exit ${STAMP.format(Instant.ofEpochMilli(timestamp))}: ${reasonName(reason)}${description?.let { " ($it)" } ?: ""}\n"
+
+    private fun reasonName(reason: Int) = when (reason) {
+        ApplicationExitInfo.REASON_EXIT_SELF -> "exited"
+        ApplicationExitInfo.REASON_SIGNALED -> "signaled"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "low memory"
+        ApplicationExitInfo.REASON_CRASH -> "crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        ApplicationExitInfo.REASON_ANR -> "not responding"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permission change"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive resource use"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "user requested"
+        ApplicationExitInfo.REASON_FREEZER -> "frozen"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "updated"
+        else -> "reason $reason"
+    }
 
     fun issueUrl(source: String, body: String): String =
         Uri.parse("$source/issues/new").buildUpon().appendQueryParameter("body", body).build().toString()
@@ -48,11 +77,11 @@ object Report {
     }
 
     /** An app reads only its own lines from logcat; the newest that fit the URL win. */
-    private fun recentLog(): String = runCatching {
+    private fun recentLog(max: Int): String = runCatching {
         val filter = TAGS.map { "$it:D" } + "*:S"
         val p = ProcessBuilder(listOf("logcat", "-d", "-v", "time") + filter).redirectErrorStream(true).start()
         val text = p.inputStream.bufferedReader().readText().trim()
         p.waitFor()
-        if (text.length <= MAX_LOG) text else text.takeLast(MAX_LOG).substringAfter('\n')
+        if (text.length <= max) text else text.takeLast(max).substringAfter('\n')
     }.getOrElse { "(log unavailable: ${it.message})" }.ifEmpty { "(no lines)" }
 }
