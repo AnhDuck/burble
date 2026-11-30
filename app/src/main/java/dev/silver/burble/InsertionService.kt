@@ -180,15 +180,25 @@ class InsertionService : AccessibilityService() {
         set(value) { field = value; overlay?.away = value }
 
     /**
+     * The keyboard has gone: the bubble goes in one frame, not with a fade. Android drops the
+     * keyboard's window from the list only after it has slid away, so a fade would trail it.
+     */
+    private fun goWithKeyboard() {
+        away = true
+        overlay?.goAtOnce()
+    }
+
+    /**
      * Keyed on input focus and the keyboard. A dictation and its result keep the bubble up, so the
      * keyboard a dictation hides doesn't count. It goes [AWAY_MS] after focus leaves, so moving
-     * between fields doesn't flicker it. It goes with the keyboard, as Back keeps focus in the
-     * field: at once when [keyboardLeft], else [KEYBOARD_GONE_MS] later, as it does when the
-     * keyboard has only just come up, since its window drops out of the list for a moment as it
-     * shows, or when Burble's wait for the keyboard it asked back is over.
+     * between fields doesn't flicker it. It goes with the keyboard ([goWithKeyboard]), whether
+     * Back kept focus in the field or not: at once when [keyboardLeft], else [KEYBOARD_GONE_MS]
+     * later, as it does when the keyboard has only just come up, since its window drops out of the
+     * list for a moment as it shows, or when Burble's wait for the keyboard it asked back is over.
      */
     private fun updateAway(keyboardLeft: Boolean = false) {
         main.removeCallbacks(goAway)
+        main.removeCallbacks(keyboardWent)
         val field = focusedField()
         val mode = Prefs.settings.value.bubbleShow
         visibility.focus(field?.key(), mode)
@@ -197,11 +207,10 @@ class InsertionService : AccessibilityService() {
             shouldShow(field, handsOff) -> away = false
             // The keyboard's mic key takes over as it comes up: no fade lagging behind it.
             handsOff -> away = true
-            !away -> main.postDelayed(goAway, when {
-                field == null -> AWAY_MS
-                keyboardLeft && SystemClock.uptimeMillis() - keyboardCameAt >= KEYBOARD_SETTLE_MS -> 0
-                else -> KEYBOARD_GONE_MS
-            })
+            away -> Unit
+            keyboardLeft && SystemClock.uptimeMillis() - keyboardCameAt >= KEYBOARD_SETTLE_MS -> goWithKeyboard()
+            field == null -> main.postDelayed(goAway, AWAY_MS)
+            else -> main.postDelayed(keyboardWent, KEYBOARD_GONE_MS)
         }
     }
 
@@ -281,6 +290,8 @@ class InsertionService : AccessibilityService() {
     }
 
     private val goAway = Runnable { away = true }
+
+    private val keyboardWent = Runnable { goWithKeyboard() }
 
     /** Whether the keyboard's window was there at the last window change. */
     private var keyboardWasShown = false

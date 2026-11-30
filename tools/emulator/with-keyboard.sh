@@ -2,11 +2,12 @@
 # "With keyboard", in Messages: the bubble shows with the keyboard, goes after Back (the field
 # keeps focus), stays through a dictation that hides the keyboard and as it comes back, and goes
 # on the home screen. Prints each step, how long the bubble took to go after Back and to come back
-# after a tap, then PASS or FAIL.
+# after a tap, how long after the keyboard's last frame the bubble went (from a recording, at most
+# 300 ms), then PASS or FAIL.
 #
 #   tools/emulator/with-keyboard.sh
 #
-# Needs: a booted, unlocked emulator with Google Messages and the debug APK built.
+# Needs: a booted, unlocked emulator with Google Messages, the debug APK built, ffmpeg, python3.
 set -e
 ADB=${ADB:-adb}; OUT=${OUT:-/tmp/burble-with-keyboard}; HERE=$(cd "$(dirname "$0")" && pwd)
 APK=${APK:-$HERE/../../app/build/outputs/apk/debug/app-debug.apk}
@@ -54,6 +55,17 @@ echo "Tap: shown after ${up:-never} ms"; [ -n "$up" ] || fail=1
 seen=""; for i in $(seq 12); do seen="$seen $(state)"; done
 echo "as the keyboard came up, polled:$seen"; [[ "$seen" == *hidden* ]] && { echo "bubble blinked out as the keyboard came up"; fail=1; }
 expect "field tapped again" shown
+# Seen, the bubble goes with the keyboard. Android reports the keyboard gone only once it has slid
+# away, some 150 to 250 ms later on the emulator; a fade or any wait of Burble's on top shows here.
+read l t r b <<<$(frame)
+$ADB shell "screenrecord --time-limit 4 /sdcard/wk.mp4" & rec=$!; sleep 1.5
+$ADB shell input keyevent KEYCODE_BACK; wait $rec
+$ADB pull /sdcard/wk.mp4 $OUT/wk.mp4 >/dev/null
+lag=$(python3 "$HERE/sync.py" $OUT/wk.mp4 $l $t $r $b) || lag=""
+echo "Back, recorded: the bubble went ${lag:-?} ms after the keyboard (at most 300)"
+[ -n "$lag" ] && [ "$lag" -le 300 ] || fail=1
+$ADB shell input tap $fx $fy; sleep 2
+expect "field tapped once more" shown
 # A dictation hides the keyboard; the bubble must stay through it and after the words land.
 $ADB logcat -c
 read l t r b <<<$(frame); $ADB shell input tap $(( (l+r)/2 )) $(( (t+b)/2 )); sleep 1

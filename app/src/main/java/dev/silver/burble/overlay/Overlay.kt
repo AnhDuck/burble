@@ -93,7 +93,20 @@ class Overlay(
     /** While true (no field has focus, in "while typing", or snoozed) the bubble fades out. */
     var away: Boolean
         get() = ui.away.value
-        set(value) { ui.away.value = value; touchable() }
+        set(value) {
+            if (!value) bubble?.alpha = 1f
+            ui.away.value = value
+            touchable()
+        }
+
+    /**
+     * Away in one frame instead of fading: the keyboard it showed with has already gone. Its
+     * view turns transparent at once, and the fade runs unseen behind it.
+     */
+    fun goAtOnce() {
+        away = true
+        bubble?.alpha = 0f
+    }
 
     private val density = context.resources.displayMetrics.density
     private var target: ComposeView? = null
