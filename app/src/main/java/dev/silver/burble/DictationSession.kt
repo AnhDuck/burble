@@ -75,8 +75,12 @@ class DictationSession(
     private var cancelled = false
     private var lastVoiceMs = 0L
     private val voice = VoiceLevel()
-    /** The wave has shown voice since the last [audio] buffer; recording thread only. */
+    /**
+     * The wave has shown voice for [WAVE_RUN] blocks in a row since the last [audio] buffer, so
+     * a click doesn't count; recording thread only.
+     */
     private var waveHeard = false
+    private var waveRun = 0
     /** The loudest buffer so far, dBFS, for the log line that says why the audio ended. */
     private var loudestDb = -120.0
     private var startMs = 0L
@@ -190,7 +194,8 @@ class DictationSession(
     /** Takes 32 ms of PCM for the wave's level. */
     internal fun hear(pcm: ByteArray, n: Int) {
         val level = voice.feed(pcm, n)
-        if (gate(level) > 0f) waveHeard = true
+        waveRun = if (gate(level) > 0f) waveRun + 1 else 0
+        if (waveRun >= WAVE_RUN) waveHeard = true
         if (!cancelled) onLevel(level)
     }
 
@@ -239,8 +244,14 @@ class DictationSession(
 
     /** Why the audio ended, for a problem report: a dictation that stops early says so. */
     private fun logEnd(why: String) {
+        val (cancel, started) = synchronized(lock) { cancelled to segments.isNotEmpty() }
+        val reason = if (cancel) "cancelled" else why
+        if (!started) {
+            android.util.Log.i(TAG, "audio ended before any: $reason")
+            return
+        }
         val now = SystemClock.elapsedRealtime()
-        android.util.Log.i(TAG, "audio ended: $why, %.1f s in, last voice %.1f s before, loudest %.0f dBFS"
+        android.util.Log.i(TAG, "audio ended: $reason, %.1f s in, last voice %.1f s before, loudest %.0f dBFS"
             .format((now - startMs) / 1000.0, (now - lastVoiceMs) / 1000.0, loudestDb))
     }
 
@@ -338,6 +349,8 @@ class DictationSession(
         }
         /** Level under which a buffer counts as silence: -47.5 dBFS, under speech at arm's length on a Pixel. */
         private const val QUIET = 0.25f
+        /** Blocks of wave voice in a row that count as voice for the silence stop: 96 ms, longer than a click. */
+        private const val WAVE_RUN = 3
         /** 512 samples, 32 ms: Gboard's level cadence. */
         private const val LEVEL_BYTES = 1024
 

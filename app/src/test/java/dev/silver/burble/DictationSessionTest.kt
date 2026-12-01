@@ -180,6 +180,21 @@ class DictationSessionTest {
         assertEquals(null, dictate(s, 45_000, speechDb = -52.0))
     }
 
+    @Test fun clicksInAQuietRoomStillStop() {
+        val s = session(silenceMs = 30_000)
+        s.begin(0)
+        // A room near -70 dBFS, and every 10.24 s a 32 ms click near -55: under QUIET, over the room.
+        var stopped: Int? = null
+        for (t in 0 until 45_000 step 64) {
+            val buf = noise(-70.0)
+            if (t % 10_240 == 0) noise(-55.0).copyInto(buf, 0, 0, 1024)
+            s.hear(buf.copyOfRange(0, 1024), 1024)
+            s.hear(buf.copyOfRange(1024, 2048), 1024)
+            if (!s.audio(buf, t.toLong())) { stopped = t; break }
+        }
+        assertEquals(30_016, stopped)
+    }
+
     @Test fun aQuietRoomStillStops() {
         val s = session(silenceMs = 30_000)
         s.begin(0)
