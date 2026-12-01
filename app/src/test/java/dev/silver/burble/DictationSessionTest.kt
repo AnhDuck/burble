@@ -147,6 +147,45 @@ class DictationSessionTest {
         assertFalse(s.audio(pcm(loud = false), 30_000))
     }
 
+    /**
+     * 64 ms of noise at [dbfs]: speech near -52 dBFS is under QUIET, as on a phone whose
+     * microphone records quieter than a Pixel's, but stands above a room near -62.
+     */
+    private val random = java.util.Random(1)
+    private fun noise(dbfs: Double): ByteArray {
+        val amp = 32768 * Math.pow(10.0, dbfs / 20)
+        val out = ByteArray(2048)
+        for (i in 0 until 1024) {
+            val v = (random.nextGaussian() * amp).toInt().coerceIn(-32768, 32767)
+            out[2 * i] = v.toByte()
+            out[2 * i + 1] = (v shr 8).toByte()
+        }
+        return out
+    }
+
+    /** 1 s of speech at [speechDb], then 0.5 s of the room, as the recording thread feeds them. */
+    private fun dictate(s: DictationSession, untilMs: Int, speechDb: Double): Int? {
+        for (t in 0 until untilMs step 64) {
+            val buf = noise(if (t % 1500 < 1000) speechDb else -62.0)
+            s.hear(buf.copyOfRange(0, 1024), 1024)
+            s.hear(buf.copyOfRange(1024, 2048), 1024)
+            if (!s.audio(buf, t.toLong())) return t
+        }
+        return null
+    }
+
+    @Test fun quietSpeechTheWaveShowsKeepsListening() {
+        val s = session(silenceMs = 30_000)
+        s.begin(0)
+        assertEquals(null, dictate(s, 45_000, speechDb = -52.0))
+    }
+
+    @Test fun aQuietRoomStillStops() {
+        val s = session(silenceMs = 30_000)
+        s.begin(0)
+        assertEquals(30_016, dictate(s, 45_000, speechDb = -62.0))
+    }
+
     @Test fun joinsWithSpacesWhereTheLanguageUsesThem() {
         assertEquals("Hello there. And then", joinTexts(listOf("Hello there.", "And then")))
         assertEquals("one, two", joinTexts(listOf("one", ", two")))

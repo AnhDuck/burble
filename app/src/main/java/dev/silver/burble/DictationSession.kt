@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
+import dev.silver.burble.overlay.gate
 import java.io.File
 import java.io.FileOutputStream
 
@@ -74,6 +75,11 @@ class DictationSession(
     private var cancelled = false
     private var lastVoiceMs = 0L
     private val voice = VoiceLevel()
+    /** The wave has shown voice since the last [audio] buffer; recording thread only. */
+    private var waveHeard = false
+    /** The loudest buffer so far, dBFS, for the log line that says why the audio ended. */
+    private var loudestDb = -120.0
+    private var startMs = 0L
 
     val isActive get() = thread?.isAlive == true && !stopping
 
@@ -92,9 +98,10 @@ class DictationSession(
                 val pcm = ByteArray(2048) // 64 ms
                 var fill = 0
                 var more = true
+                var why = "stopped"
                 while (!stopping && more) {
                     val n = m.read(chunk)
-                    if (n <= 0) break
+                    if (n <= 0) { why = "the microphone returned $n"; break }
                     hear(chunk, n)
                     var at = 0
                     while (at < n) {
@@ -108,11 +115,14 @@ class DictationSession(
                         }
                     }
                 }
+                if (!more) why = "${silenceMs / 1000} s without voice"
                 if (more && fill > 0) audio(pcm.copyOf(fill), SystemClock.elapsedRealtime())
+                logEnd(why)
                 stopping = true
                 endAudio()
                 if (!cancelled) onAudioEnd()
             } catch (e: Exception) {
+                logEnd("${e.javaClass.simpleName}: ${e.message}")
                 stopping = true
                 // Audio already captured is kept: end it like a stop. A failure before any audio
                 // is the microphone's.
@@ -172,19 +182,28 @@ class DictationSession(
             if (cancelled) return@synchronized null
             dir.mkdirs()
             lastVoiceMs = nowMs
+            startMs = nowMs
             open(nowMs, encoder)
         } ?: release(encoder)
     }
 
     /** Takes 32 ms of PCM for the wave's level. */
     internal fun hear(pcm: ByteArray, n: Int) {
-        if (!cancelled) onLevel(voice.feed(pcm, n))
+        val level = voice.feed(pcm, n)
+        if (gate(level) > 0f) waveHeard = true
+        if (!cancelled) onLevel(level)
     }
 
-    /** Takes one PCM buffer; false when silence has lasted [silenceMs]. */
+    /**
+     * Takes one PCM buffer; false when silence has lasted [silenceMs]. Voice is a buffer louder
+     * than [QUIET], or one the wave showed as voice: a phone whose microphone records speech
+     * under [QUIET] would otherwise stop mid-sentence [silenceMs] after the tap.
+     */
     internal fun audio(pcm: ByteArray, nowMs: Long): Boolean {
-        val level = levelOf(pcm, pcm.size)
-        val quiet = level < QUIET
+        val db = dbOf(pcm, pcm.size)
+        loudestDb = maxOf(loudestDb, db)
+        val quiet = !waveHeard && levelOf(db) < QUIET
+        waveHeard = false
         val (seg, switch, more) = synchronized(lock) {
             if (cancelled) return false
             if (!quiet) lastVoiceMs = nowMs
@@ -216,6 +235,13 @@ class DictationSession(
         // Closing a cancelled segment still frees its codec.
         last?.let(::close)
         synchronized(lock) { if (!cancelled) reportIfDone() }
+    }
+
+    /** Why the audio ended, for a problem report: a dictation that stops early says so. */
+    private fun logEnd(why: String) {
+        val now = SystemClock.elapsedRealtime()
+        android.util.Log.i(TAG, "audio ended: $why, %.1f s in, last voice %.1f s before, loudest %.0f dBFS"
+            .format((now - startMs) / 1000.0, (now - lastVoiceMs) / 1000.0, loudestDb))
     }
 
     // ---- segments ----
@@ -310,7 +336,7 @@ class DictationSession(
             if (files.isEmpty()) return null
             return DictationSession(dir, newRecognizer, onResult).apply { restore(files) }
         }
-        /** Level under which a buffer counts as silence: -50 dBFS, under speech at arm's length. */
+        /** Level under which a buffer counts as silence: -47.5 dBFS, under speech at arm's length on a Pixel. */
         private const val QUIET = 0.25f
         /** 512 samples, 32 ms: Gboard's level cadence. */
         private const val LEVEL_BYTES = 1024
@@ -318,10 +344,16 @@ class DictationSession(
         /**
          * Loudness of 16-bit little-endian PCM, 0..1: -55 dBFS (a quiet room) to -25 dBFS (normal
          * speech close to the phone), linear in decibels. VOICE_RECOGNITION audio has no gain
-         * control, so speech at arm's length sits near -40 dBFS. Tells voice from silence for
-         * segment switches and the silence stop; the wave uses [VoiceLevel].
+         * control, so speech at arm's length sits near -40 dBFS on a Pixel, and lower on a
+         * quieter microphone. With the wave's [VoiceLevel], tells voice from silence for segment
+         * switches and the silence stop.
          */
-        internal fun levelOf(pcm: ByteArray, n: Int): Float {
+        internal fun levelOf(pcm: ByteArray, n: Int): Float = levelOf(dbOf(pcm, n))
+
+        private fun levelOf(db: Double): Float = ((db + 55) / 30).coerceIn(0.0, 1.0).toFloat()
+
+        /** RMS of 16-bit little-endian PCM, dBFS. */
+        private fun dbOf(pcm: ByteArray, n: Int): Double {
             var sum = 0.0
             var i = 0
             while (i + 1 < n) {
@@ -330,8 +362,7 @@ class DictationSession(
                 i += 2
             }
             val rms = kotlin.math.sqrt(sum / maxOf(1, n / 2)) / 32768.0
-            val db = 20 * kotlin.math.log10(maxOf(rms, 1e-6))
-            return ((db + 55) / 30).coerceIn(0.0, 1.0).toFloat()
+            return 20 * kotlin.math.log10(maxOf(rms, 1e-6))
         }
     }
 }
