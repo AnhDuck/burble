@@ -3,6 +3,7 @@ package dev.silver.burble.overlay
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.util.Log
@@ -109,13 +110,18 @@ class Overlay(
     }
 
     private val density = context.resources.displayMetrics.density
+    /**
+     * The target's window, added with the bubble's and kept until they go: adding it at the start
+     * of each drag took one frame of 50 to 60 ms on a Pixel 7. Its size is fixed, so showing the
+     * target never resizes it.
+     */
     private var target: ComposeView? = null
-    /** The current target's: it shows while true, and leaves on its own animation. */
-    private var targetShown = mutableStateOf(false)
+    /** The target shows while true, and leaves on its own animation. */
+    private val targetShown = mutableStateOf(false)
     private val armed = mutableStateOf(false)
     private val targetParams = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.WRAP_CONTENT,
+        ((TARGET_DP + 2 * TARGET_PAD_DP) * density).roundToInt(),
+        ((TARGET_DP + 2 * TARGET_PAD_DP) * density).roundToInt(),
         windowType,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -211,8 +217,20 @@ class Overlay(
             return false
         }
         bubble = view; pill = label; touch = frame
+        addTarget()
         touchable()
         o.resume()
+        // While it moves, the bubble asks for the display's full frame rate (Android 15+). A small
+        // view otherwise asks for a low rate, and a display that lowers its rate to save power then
+        // shows a dragged bubble at a few frames a second.
+        scope?.launch {
+            snapshotFlow { ui.touch.value == Touch.DRAGGING || ui.moving.value }.collect { fast ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                    val rate = if (fast) View.REQUESTED_FRAME_RATE_CATEGORY_HIGH else View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+                    bubble?.let { setFrameRate(it, rate) }
+                }
+            }
+        }
         scope?.launch {
             Prefs.settings.map { it.shape }.distinctUntilChanged().collect { guard(it, view) }
         }
@@ -261,10 +279,18 @@ class Overlay(
         scope = null
         // The target too, should Burble go mid-drag before its own exit ran.
         keepFlightView = false
+        targetShown.value = false
         for (v in listOfNotNull(view, touch, pill, target, flightView)) runCatching { windowManager.removeView(v) }
         touch = null; pill = null; target = null; flightView = null
         owner?.destroy()
         owner = null
+    }
+
+    /** On [v] and every view in it: the view that draws is Compose's own, inside [v]. */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun setFrameRate(v: View, rate: Float) {
+        v.requestedFrameRate = rate
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) setFrameRate(v.getChildAt(i), rate)
     }
 
     private fun View.owned(o: Owner) {
@@ -292,8 +318,14 @@ class Overlay(
         return Geometry.layout(ui.screen.value, ui.anchor.value, s.bubbleSize, s.whenIdle, progress, s.idleOpacity / 100f, ui.drag.value)
     }
 
-    /** Puts the three windows where [Geometry] says; only the invisible touch window resizes. */
+    /**
+     * Puts the three windows where [Geometry] says; only the invisible touch window resizes. While
+     * a finger drags, only the bubble's window moves: Android keeps sending the drag's
+     * touches to the touch window wherever it is, and the label is hidden. Each move is a call
+     * into the window manager, once a frame, so one call a frame instead of three.
+     */
     private fun apply() {
+        val dragging = ui.touch.value == Touch.DRAGGING
         val l = layout()
         fun WindowManager.LayoutParams.at(b: Box, sized: Boolean) {
             gravity = Gravity.TOP or Gravity.START
@@ -301,9 +333,10 @@ class Overlay(
             if (sized) { width = b.width.roundToInt(); height = b.height.roundToInt() }
         }
         params.at(l.window, sized = true)
+        bubble?.let { runCatching { windowManager.updateViewLayout(it, params) } }
+        if (dragging) return
         touchParams.at(l.touch, sized = true)
         pillParams.at(l.pill, sized = true)
-        bubble?.let { runCatching { windowManager.updateViewLayout(it, params) } }
         applyTouch()
         pill?.let { runCatching { windowManager.updateViewLayout(it, pillParams) } }
     }
@@ -700,29 +733,42 @@ class Overlay(
 
     // ---- dismiss target ----
 
-    private fun showTarget() {
-        if (target != null) return
+    /** The target's height above the screen's bottom edge, px. */
+    private fun targetY(): Int {
         val screen = ui.screen.value
-        targetParams.y = (screen.height - screen.safe.bottom + TARGET_MARGIN_DP * density).roundToInt()
-        armed.value = false
-        val shown = mutableStateOf(true).also { targetShown = it }
-        val view = ComposeView(context).apply {
-            owner?.let { owned(it) }
-            setContent { AppTheme { LiveTarget(shown, armed) { removeTarget(this) } } }
-        }
-        runCatching { windowManager.addView(view, targetParams) }
-        target = view
+        return (screen.height - screen.safe.bottom + TARGET_MARGIN_DP * density).roundToInt()
     }
 
-    /** The target leaves on its own animation; [removeTarget] takes its window once it's gone. */
+    /** The target's window, empty until a drag shows the target. */
+    private fun addTarget() {
+        if (target != null) return
+        targetParams.y = targetY()
+        targetShown.value = false
+        armed.value = false
+        val view = ComposeView(context).apply {
+            owner?.let { owned(it) }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            setContent { AppTheme { LiveTarget(targetShown, armed) } }
+        }
+        if (runCatching { windowManager.addView(view, targetParams) }.isSuccess) target = view
+    }
+
+    private fun showTarget() {
+        val view = target ?: run { addTarget(); target } ?: return
+        // The screen may have turned since the last drag.
+        val y = targetY()
+        if (targetParams.y != y) {
+            targetParams.y = y
+            runCatching { windowManager.updateViewLayout(view, targetParams) }
+        }
+        armed.value = false
+        targetShown.value = true
+    }
+
+    /** The target leaves on its own animation; its window stays for the next drag. */
     private fun hideTarget() {
         targetShown.value = false
         armed.value = false
-        target = null
-    }
-
-    private fun removeTarget(view: View) {
-        runCatching { windowManager.removeView(view) }
     }
 
     /** The target's centre and the bubble's, in screen pixels; arms the target when close. */
@@ -898,6 +944,8 @@ class Overlay(
         /** The label's window: its tallest, two lines and padding, with room for its shadow. */
         const val PILL_DP = 72
         const val TARGET_DP = 64
+        /** Room round the target for its shadow and its growth when armed: [DismissTarget]'s padding. */
+        const val TARGET_PAD_DP = 12
         const val TARGET_MARGIN_DP = 32
         /** How close the bubble's centre must come to the target's to drop there. */
         const val ARM_DP = 72

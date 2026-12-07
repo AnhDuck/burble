@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.shadow.DropShadowPainter
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -271,7 +272,10 @@ internal fun LiveBubble(ui: OverlayUi, onGone: () -> Unit) {
     // It shows and hides from its centre, full or at rest.
     val origin = placement(layout(if (atRest) 1f else 0f), sizePx, settings.whenIdle, 0f).centre
         .let { TransformOrigin(it.x / side, it.y / side) }
-    Box(Modifier.size(with(density) { side.toDp() })) {
+    // The full bubble and its padding: on the right edge, the window goes past the safe area
+    // after that, and nothing is drawn there ([Geometry.layout]).
+    val drawnPx = sizePx + 2 * Geometry.PAD_DP * density.density
+    Box(Modifier.size(with(density) { side.toDp() }).drawWithContent { clipRect(right = drawnPx) { this@drawWithContent.drawContent() } }) {
         AnimatedVisibility(
             visible,
             enter = if (flight != null) EnterTransition.None
@@ -389,14 +393,11 @@ internal fun LivePill(ui: OverlayUi) {
     }
 }
 
-/** The ✕ target in its window: grows in, shrinks out; [onGone] once it has. */
+/** The ✕ target in its window: grows in, shrinks out. */
 @Composable
-internal fun LiveTarget(shown: androidx.compose.runtime.State<Boolean>, armed: androidx.compose.runtime.State<Boolean>, onGone: () -> Unit) {
+internal fun LiveTarget(shown: androidx.compose.runtime.State<Boolean>, armed: androidx.compose.runtime.State<Boolean>) {
     val visible = remember { MutableTransitionState(false) }
     visible.targetState = shown.value
-    LaunchedEffect(visible.isIdle, visible.currentState) {
-        if (!shown.value && visible.isIdle && !visible.currentState) onGone()
-    }
     val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
         visible,
@@ -776,7 +777,8 @@ internal fun OverlayContent(
                 shown, shape, side,
                 place = {
                     val p = progress.value
-                    placement(Geometry.layout(screen, anchor, sizeDp, whenIdle, p, idleOpacity), sizePx, whenIdle, p)
+                    // Against this square's edge, not the window's place on screen.
+                    placement(Geometry.layout(screen, anchor, sizeDp, whenIdle, p, idleOpacity).copy(window = screen.safe), sizePx, whenIdle, p)
                 },
                 finishingMs = finishingMs,
                 reducedMotion = reducedMotion,

@@ -69,7 +69,13 @@ class GeometryTest {
         for (p in overshot) {
             val l = layout(screen, anchor, size, look, p)
             assertTrue("$name $p bubble", screen.safe.contains(l.bubble))
-            assertTrue("$name $p window", screen.safe.contains(l.window))
+            // The window goes past the safe area only on the right edge, past the full bubble and
+            // its padding: nothing is drawn there.
+            val drawnRight = l.window.left + (size + 2 * Geometry.PAD_DP) * d
+            val drawn = Box(l.window.left, l.window.top, minOf(l.window.right, drawnRight), l.window.bottom)
+            assertTrue("$name $p bubble drawn", drawn.contains(l.bubble))
+            assertTrue("$name $p window", screen.safe.contains(drawn))
+            if (anchor.edge == Edge.LEFT) assertTrue("$name $p window", screen.safe.contains(l.window))
             assertTrue("$name $p touch", screen.safe.contains(l.touch))
             assertTrue("$name $p pill", screen.safe.contains(l.pill))
         }
@@ -91,6 +97,14 @@ class GeometryTest {
             near("$name height", Geometry.windowSide(d), l.window.height)
             assertTrue("$name $p bubble in window", l.window.contains(l.bubble))
         }
+    }
+
+    @Test fun theFullBubbleHasTheSamePlaceInItsWindowOnBothEdges() = each { name, screen, anchor, size, look ->
+        if (anchor.edge == Edge.RIGHT) return@each
+        val l = layout(screen, anchor, size, look, 0f)
+        val r = layout(screen, Anchor(Edge.RIGHT, anchor.fraction), size, look, 0f)
+        near("$name x", r.bubble.centerX - r.window.left, l.bubble.centerX - l.window.left)
+        near("$name y", r.bubble.centerY - r.window.top, l.bubble.centerY - l.window.top)
     }
 
     @Test fun theTransitionIsOneInterpolation() = each { name, screen, anchor, size, look ->
