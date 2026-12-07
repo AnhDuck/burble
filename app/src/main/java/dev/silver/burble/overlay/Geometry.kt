@@ -107,8 +107,13 @@ object Geometry {
         // A drag keeps the whole bubble on screen.
         val dx = drag.first.coerceIn(s / 2 - fullX, screen.width - s / 2 - fullX)
         val dy = drag.second.coerceIn(s / 2 - cy, screen.height - s / 2 - cy)
-        val window = (if (right) Box(safe.right - w, cy - w / 2, safe.right, cy + w / 2)
-            else Box(safe.left, cy - w / 2, safe.left + w, cy + w / 2)).moved(dx, dy)
+        // The full bubble's place in its window is the same on both edges: a drop on the other
+        // side moves the window only. Android shows a window's new place and its new drawing on
+        // different frames, so a new place in the window too would show the bubble 1 frame off
+        // by the difference. On the right, the window goes past the safe area by w - 2 pad - s,
+        // where nothing is drawn.
+        val wx = fullX - pad - s / 2
+        val window = Box(wx, cy - w / 2, wx + w, cy + w / 2).moved(dx, dy)
         val bubble = Box.centred(cx, cy, size, size).moved(dx, dy)
         val minTouch = MIN_TOUCH_DP * d
         val touch = if (p >= 1f && appearance != WhenIdle.FULL) {

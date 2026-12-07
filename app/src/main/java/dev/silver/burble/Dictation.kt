@@ -122,6 +122,8 @@ object Dictation {
             newMic = mic ?: DebugAudio.mic(app) ?: { Microphone() },
         )
         session = s
+        // Before the microphone opens: the music stops before it can be heard.
+        AudioFocus.hold(app)
         MicService.start(app)
         s.start()
     }

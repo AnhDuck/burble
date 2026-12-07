@@ -48,6 +48,8 @@ class MicService : Service() {
             else -> try {
                 startForeground(NOTIF_ID, notification(Dictation.state.value),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                // In the foreground now: focus Android refused at the tap comes now.
+                AudioFocus.hold(this)
             } catch (e: RuntimeException) {
                 // Started without while-in-use access. Recording may still work while a trigger
                 // keeps us foreground; the notification is what's lost.

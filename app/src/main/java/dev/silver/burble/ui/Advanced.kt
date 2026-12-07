@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.KeyboardHide
+import androidx.compose.material.icons.outlined.MusicOff
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,7 +34,7 @@ import dev.silver.burble.Settings
 
 /**
  * What most people never change: the dictation languages, which follow the keyboard unless the
- * user picks their own on [LanguagesScreen], and the keyboard while dictating.
+ * user picks their own on [LanguagesScreen], the keyboard and other apps' audio while dictating.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -64,6 +65,9 @@ fun Advanced(
             Group(listOf(
                 switchRow(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), stringResource(R.string.hide_keyboard_hint), settings.hideKeyboard) { on ->
                     set { it.copy(hideKeyboard = on) }
+                },
+                switchRow(Icons.Outlined.MusicOff, stringResource(R.string.pause_audio), stringResource(R.string.pause_audio_hint), settings.pauseAudio) { on ->
+                    set { it.copy(pauseAudio = on) }
                 },
             ))
         }

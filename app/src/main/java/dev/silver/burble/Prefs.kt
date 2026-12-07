@@ -42,6 +42,8 @@ data class Settings(
     /** The bubble's side, 40 to 96 dp in steps of 8. */
     val bubbleSize: Int = 64,
     val hideKeyboard: Boolean = true,
+    /** Pause other apps' music and videos while the microphone listens ([AudioFocus]). */
+    val pauseAudio: Boolean = true,
     val checkUpdates: Boolean = true,
     /** BCP-47 tags the user chose; the first is [language], the others go as secondary locales. */
     val languages: List<String> = listOf(language),
@@ -81,6 +83,7 @@ object Prefs {
             .putInt("bubbleSizeDp", next.bubbleSize)
             .putBoolean("checkUpdates", next.checkUpdates)
             .putBoolean("hideKeyboard", next.hideKeyboard)
+            .putBoolean("pauseAudio", next.pauseAudio)
             .putString("languages", next.languages.joinToString(","))
             .putBoolean("languagesFromKeyboard", next.languagesFromKeyboard)
             .putBoolean("bubbleOn", next.bubbleOn)
@@ -111,6 +114,7 @@ object Prefs {
             },
             checkUpdates = sp.getBoolean("checkUpdates", d.checkUpdates),
             hideKeyboard = sp.getBoolean("hideKeyboard", d.hideKeyboard),
+            pauseAudio = sp.getBoolean("pauseAudio", d.pauseAudio),
             languages = sp.getString("languages", null)?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
                 ?: listOf(language),
             languagesFromKeyboard = sp.getBoolean("languagesFromKeyboard", d.languagesFromKeyboard),
