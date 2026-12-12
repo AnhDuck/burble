@@ -380,6 +380,8 @@ object S3 {
      * wait for an answer that never comes.
      */
     fun watchNetwork(context: Context) {
+        // The callback reports a default network at once; none comes when there is none.
+        network = "none"
         context.getSystemService(ConnectivityManager::class.java)
             .registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = client.connectionPool.evictAll()

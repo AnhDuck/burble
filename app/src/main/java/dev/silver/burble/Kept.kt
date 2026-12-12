@@ -73,14 +73,22 @@ object Kept {
         nm(app).cancel(NOTIF_ID)
     }
 
-    /** Deletes a dictation kept over an hour; the app calls it at start. */
+    /**
+     * Deletes a dictation kept over an hour; the app calls it at start. One kept less long gets
+     * its notification back, which a stopped process loses (a force stop removes it).
+     */
     fun expire(context: Context) {
         val app = context.applicationContext
         val dir = current(app) ?: return
         if (age(dir) >= KEEP_MS) {
             Log.i(TAG, "deleted a kept dictation after an hour")
             delete(app)
-        } else scheduleExpiry(app)
+            return
+        }
+        if (nm(app).activeNotifications.none { it.id == NOTIF_ID }) {
+            if (notificationsOn(app)) notify(app, Shown.WAITING) else return delete(app)
+        }
+        scheduleExpiry(app)
     }
 
     private enum class Shown { WAITING, SENDING, FAILED }
