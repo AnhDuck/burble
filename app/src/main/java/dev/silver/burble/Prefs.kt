@@ -55,6 +55,8 @@ data class Settings(
     /** The bubble's opacity in Idle, 20 to 100 %; every other state is opaque. */
     val idleOpacity: Int = 100,
     val whenIdle: WhenIdle = WhenIdle.SHRINK,
+    /** A failed dictation closed with ✕ is kept for an hour, to send again from a notification ([Kept]). */
+    val keepFailed: Boolean = false,
 )
 
 /** App settings in SharedPreferences, mirrored in a StateFlow every screen and service reads. */
@@ -90,6 +92,7 @@ object Prefs {
             .putString("bubbleShow", next.bubbleShow.name)
             .putInt("idleOpacity", next.idleOpacity)
             .putString("whenIdle", next.whenIdle.name)
+            .putBoolean("keepFailed", next.keepFailed)
             .apply()
         _settings.value = next
     }
@@ -122,6 +125,7 @@ object Prefs {
             bubbleShow = enumOr(sp.getString("bubbleShow", null), d.bubbleShow),
             idleOpacity = sp.getInt("idleOpacity", d.idleOpacity),
             whenIdle = enumOr(sp.getString("whenIdle", null), d.whenIdle),
+            keepFailed = sp.getBoolean("keepFailed", d.keepFailed),
         )
     }
 
