@@ -15,12 +15,11 @@ import java.io.File
 
 /**
  * A failed dictation the user closed with ✕ while "Keep failed dictations" is on. Its audio
- * stays for up to an hour, with a notification that sends it again; the text then goes to the
- * clipboard, since the field it was for may be gone, and a notification shows it for a minute. Only the latest is kept. It goes when it
- * is sent, when the user deletes or swipes away the notification, and after an hour.
- *
- * Retry sends the same files again in the same session; a later send here starts a new one,
- * as a new dictation does, which works when retrying doesn't.
+ * stays for up to an hour, with a notification that sends it again in a new session; the text
+ * then goes to the clipboard, since the field it was for may be gone. Only the latest is kept.
+ * It goes when it is sent, when the user deletes or swipes away the notification, and after an
+ * hour. The machine: nothing kept; a folder under [root] with its notification waiting or
+ * failed again; [sendingDir] while that folder is sent.
  */
 object Kept {
 
@@ -34,7 +33,6 @@ object Kept {
             nm.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
-    /** Moves a failed dictation's folder here, in place of any kept before, and shows it. */
     fun keep(context: Context, from: File) {
         val app = context.applicationContext
         root(app).deleteRecursively()
@@ -49,20 +47,19 @@ object Kept {
         scheduleExpiry(app)
     }
 
-    /** Sends the kept audio as a new dictation; its text goes to the clipboard. */
     fun send(context: Context) {
         val app = context.applicationContext
         val dir = current(app) ?: return notifyGone(app)
-        if (sending) return
+        if (sendingDir == dir) return
         val s = DictationSession.recover(dir,
             newRecognizer = { onDone -> DebugAudio.recognizer(app, onDone) ?: S3Stream(Dictation.loadRequest(dir), onDone) },
             onResult = { r -> main.post { done(app, dir, r) } })
             ?: return delete(app)
-        sending = true
+        sendingDir = dir
         notify(app, Shown.SENDING)
         Log.i(TAG, "sending a kept dictation")
         if (!s.retry()) {
-            sending = false
+            sendingDir = null
             notify(app, Shown.FAILED)
         }
     }
@@ -75,7 +72,8 @@ object Kept {
 
     /**
      * Deletes a dictation kept over an hour; the app calls it at start. One kept less long gets
-     * its notification back, which a stopped process loses (a force stop removes it).
+     * its notification back: a force stop removes it, and a process stopped mid-send leaves
+     * "Sending" with no buttons.
      */
     fun expire(context: Context) {
         val app = context.applicationContext
@@ -85,21 +83,21 @@ object Kept {
             delete(app)
             return
         }
-        if (nm(app).activeNotifications.none { it.id == NOTIF_ID }) {
-            if (notificationsOn(app)) notify(app, Shown.WAITING) else return delete(app)
-        }
+        if (!notificationsOn(app)) return delete(app)
+        notify(app, Shown.WAITING)
         scheduleExpiry(app)
     }
 
     private enum class Shown { WAITING, SENDING, FAILED }
 
-    @Volatile private var sending = false
+    /** Main thread only, as are [send] and [done]. */
+    private var sendingDir: File? = null
     private val main = Handler(Looper.getMainLooper())
     private val expiry = Runnable { app?.let(::expire) }
     private var app: Context? = null
 
     private fun done(app: Context, dir: File, r: Result<String>) {
-        sending = false
+        if (sendingDir == dir) sendingDir = null
         if (current(app) != dir) return // deleted or replaced while it was sent
         val text = r.getOrNull()
         when {
@@ -107,14 +105,9 @@ object Kept {
                 Dictation.copy(app, text)
                 Log.i(TAG, "sent a kept dictation: copied")
                 delete(app)
-                // The shade may hide Android's clipboard preview: say where the words went.
-                nm(app).notify(NOTIF_ID, builder(app)
-                    .setContentTitle(app.getString(R.string.kept_copied))
-                    .setContentText(text)
-                    .setStyle(Notification.BigTextStyle().bigText(text))
-                    .setAutoCancel(true)
-                    .setTimeoutAfter(60_000)
-                    .build())
+                // The shade may hide Android's clipboard preview. No words: a notification shows on
+                // the lock screen and stays in Android's notification history.
+                notifyGone(app, R.string.kept_copied)
             }
             text != null -> {
                 Log.i(TAG, "sent a kept dictation: no words")
@@ -154,7 +147,6 @@ object Kept {
         nm(app).notify(NOTIF_ID, b.build())
     }
 
-    /** Says the audio is gone, for a minute. */
     private fun notifyGone(app: Context, text: Int = R.string.kept_gone) {
         nm(app).notify(NOTIF_ID, builder(app).setContentTitle(app.getString(text)).setTimeoutAfter(60_000).build())
     }

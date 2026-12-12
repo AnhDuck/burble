@@ -151,10 +151,7 @@ object Dictation {
         return true
     }
 
-    /**
-     * Drops the dictation without delivering anything. A failed one whose audio waits goes to
-     * [Kept] instead of being deleted, when the user turned that on.
-     */
+    /** Drops the dictation without delivering anything. */
     fun cancel() {
         val waiting = (_state.value as? State.Error)?.canRetry == true
         app?.let { a -> session?.takeIf { waiting && Kept.allowed(a) }?.let { Kept.keep(a, it.dir) } }

@@ -55,7 +55,6 @@ data class Settings(
     /** The bubble's opacity in Idle, 20 to 100 %; every other state is opaque. */
     val idleOpacity: Int = 100,
     val whenIdle: WhenIdle = WhenIdle.SHRINK,
-    /** A failed dictation closed with ✕ is kept for an hour, to send again from a notification ([Kept]). */
     val keepFailed: Boolean = false,
 )
 

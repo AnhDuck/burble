@@ -455,7 +455,6 @@ internal class Stats {
     }
 }
 
-/** An exception and its causes in one line: class and message each. */
 internal fun describe(e: Throwable): String =
     generateSequence(e) { it.cause.takeIf { c -> c !== it } }.take(3)
         .joinToString(" <- ") { "${it.javaClass.simpleName}: ${it.message?.take(120)}" }

@@ -76,7 +76,6 @@ class HomeActions(
     val reportProblem: () -> Unit,
     val copy: (String) -> Unit = {},
     val closeReport: () -> Unit = {},
-    /** Asks for notifications, or opens their settings once Android stops asking. */
     val requestNotifications: () -> Unit = {},
 ) {
     companion object {
